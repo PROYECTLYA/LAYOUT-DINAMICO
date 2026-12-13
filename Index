@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="es"> 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -190,6 +190,7 @@
       printButton.addEventListener('click', function() { window.print(); });
       document.querySelector('.result-head').append(printButton);
     });
+
   </script>
 </body>
 </html>
