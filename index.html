@@ -25,6 +25,13 @@
     @media(max-width:1000px){.shell{grid-template-columns:190px 1fr}.main{padding:20px}.summary-grid{grid-template-columns:repeat(2,1fr)}.map-layout{grid-template-columns:1fr}.map-list{max-height:270px;grid-template-columns:repeat(2,1fr)}}
     @media(max-width:700px){.shell{display:block}.sidebar{padding:10px;border-right:0;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:9px;padding:4px 5px 10px}.brand p{display:none}.brand h1{margin:0}.brand-mark{width:30px;height:30px}.nav{grid-template-columns:repeat(5,minmax(90px,1fr));overflow:auto}.nav button{padding:9px 8px;font-size:11px}.side-note{display:none}.main{padding:16px 11px}.topbar h2{font-size:19px}.connection{font-size:10px}.hero{padding:17px;flex-direction:column}.summary-grid{gap:8px}.summary-card{padding:11px}.summary-card strong{font-size:22px}.type-grid,.two-col,.form-grid{grid-template-columns:1fr}.type-card{grid-template-columns:34px 1fr}.counts{grid-column:2;justify-content:flex-start}.gen-controls{grid-template-columns:1fr}.map-list{grid-template-columns:1fr}.map-canvas{min-height:260px}}
     @page{size:16in 9in;margin:0}@media print{body{background:#fff}.shell>*:not(.main){display:none!important}.main{display:contents}.topbar,.view:not(#generatorView),#generatorView>*:not(#genPreview){display:none!important}#generatorView{display:block!important}#genPreview{display:block!important}.print-check{width:16in;height:9in;max-width:none;margin:0;border:0;page-break-after:always;break-after:page}.print-check:last-child{page-break-after:auto;break-after:auto}}
+  
+    @keyframes signalBlink {0%,100%{opacity:1}50%{opacity:.48}}
+    .marker.green,.marker.red,.marker.blue{animation:signalBlink 1.4s ease-in-out infinite}
+    .marker:hover,.marker:focus{animation-play-state:paused;opacity:1;z-index:3}
+    .marker-detail{position:fixed;z-index:30;max-width:min(340px,90vw);max-height:55vh;overflow:auto;background:white;color:#24332d;border:1px solid #bdcbc3;border-radius:9px;padding:12px;box-shadow:0 5px 20px #0003;font-size:13px}
+    .marker-detail ul{padding-left:20px;margin:8px 0}.marker-detail li{margin:5px 0}
+    @media(prefers-reduced-motion:reduce){.marker.green,.marker.red,.marker.blue{animation:none}}
   </style>
 </head>
 <body>
@@ -54,7 +61,7 @@
         <div class="card">
           <div class="row spread"><div><h3>Registrar check por QR</h3><div class="muted">El prefijo selecciona el cuestionario: EXT, REG, ESC, CAN, AUT, BOM o HID.</div></div><div class="row"><button id="startScanner" class="btn primary">Abrir lector QR</button><button id="stopScanner" class="btn hidden">Cerrar lector</button></div></div>
           <p id="scanStatus" class="statusline"></p><div id="qrReader" class="camera-box hidden"></div>
-          <div class="row manual-row" style="margin-top:12px"><input id="manualQr" placeholder="O escribe el contenido del QR, por ejemplo REG=SERIE123"><button id="manualScan" class="btn">Continuar</button></div>
+          <div class="row manual-row" style="margin-top:12px"><input id="manualQr" placeholder="Escribe el código del equipo, por ejemplo EXT-01-LOG"><button id="manualScan" class="btn">Continuar</button></div>
         </div>
         <div id="checkForm" class="card hidden" style="margin-top:14px"></div>
         <div class="card" style="margin-top:14px"><div class="row spread"><div><h3>Checks guardados en este dispositivo</h3><div class="muted">La captura se guarda en este navegador, incluso si se cierra. Envíala a Google Sheets cuando tengas conexión.</div></div><button id="sendPendingChecks" class="btn primary" disabled>Enviar checks pendientes <span id="pendingCount">0</span></button></div><p id="pendingStatus" class="statusline"></p><div id="pendingChecksList" class="records"></div></div>
@@ -135,14 +142,62 @@
     function queueCheckLocally(check){state.pendingChecks.unshift(check);try{persistPendingChecks();}catch(error){state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);throw new Error('No se pudo guardar el check en el almacenamiento local del navegador. Libera espacio y vuelve a intentarlo.');}renderAll();}
     function latestCheck(asset){return [...state.checks,...state.pendingChecks].filter(c=>c.type===asset.type&&norm(c.serie)===norm(asset.serie)).sort((a,b)=>String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||'')))[0]||null;}
     function assetStatus(asset){const c=latestCheck(asset);if(!c||String(c.date||'').slice(0,7)!==thisMonth())return 'red';return (c.result==='NOK'||(c.answers||[]).some(a=>a.response==='NOOK'))?'red':'green';}
-    function mapStatus(asset){if(asset.x===''||asset.x==null||asset.y===''||asset.y==null)return 'pending';const c=latestCheck(asset);if(!c)return 'pending';if((c.answers||[]).some(a=>a.response==='NOOK')||c.result==='NOK')return 'red';if(c.result==='NA'||((c.answers||[]).length&&(c.answers||[]).every(a=>a.response==='NA')))return 'blue';return 'green';}
+    function mapStatus(asset){
+      if(asset.x===''||asset.x==null||asset.y===''||asset.y==null)return 'pending';
+      const c=latestCheck(asset);
+      if(!c||String(c.date||'').slice(0,7)!==thisMonth())return 'red';
+      if(c.result==='NOK'||(c.answers||[]).some(a=>a.response==='NOOK'))return 'red';
+      if(c.result==='NA'||((c.answers||[]).length&&(c.answers||[]).every(a=>a.response==='NA')))return 'blue';
+      return 'green';
+    }
     function mapStatusLabel(status){return {pending:'Sin ubicación o check',green:'OK',red:'NO OK',blue:'NA'}[status]||status;}
     function counts(typeKey){const arr=state.assets.filter(a=>a.type===typeKey);return {total:arr.length,green:arr.filter(a=>assetStatus(a)==='green').length,red:arr.filter(a=>assetStatus(a)==='red').length};}
     function renderAll(){renderHome();renderTypeSelectors();renderMap();renderRecords();renderPendingChecks();}
     function renderHome(){const all=state.assets.length,green=state.assets.filter(a=>assetStatus(a)==='green').length,red=all-green,checks=state.checks.filter(c=>String(c.date||'').slice(0,7)===thisMonth()).length;$('summaryCards').innerHTML='<div class="summary-card"><span class="label">Activos inventariados</span><strong>'+all+'</strong><small>Total de los siete tipos</small></div><div class="summary-card"><span class="label">En verde</span><strong style="color:#138746">'+green+'</strong><small>Check del mes vigente y sin NOOK</small></div><div class="summary-card"><span class="label">En rojo</span><strong style="color:#d92d20">'+red+'</strong><small>Sin check vigente o con NOOK</small></div><div class="summary-card"><span class="label">Checks del mes</span><strong>'+checks+'</strong><small>'+thisMonth()+'</small></div>';$('homeTypeGrid').innerHTML=TYPES.map(t=>{const c=counts(t.key);return '<div class="card type-card"><div class="type-icon">'+t.prefix+'</div><div><strong>'+t.label+'</strong><small>'+c.total+' activo(s) · '+c.green+' vigente(s)</small></div><div class="counts"><span class="count-chip good">'+c.green+' verdes</span><span class="count-chip bad">'+c.red+' rojos</span></div></div>';}).join('');}
     function renderTypeSelectors(){const options=TYPES.map(t=>'<option value="'+t.key+'">'+t.label+'</option>').join('');$('genType').innerHTML=options;$('inventoryType').innerHTML='<option value="">Selecciona el tipo de equipo</option>'+options;$('recordTypeFilter').innerHTML='<option value="all">Todos los equipos</option>'+options;renderMapTabs();}
     function renderMapTabs(){const current=state.mapType;$('mapTypeTabs').innerHTML='<button data-maptype="all" class="'+(current==='all'?'active':'')+'">Todos</button>'+TYPES.map(t=>'<button data-maptype="'+t.key+'" class="'+(current===t.key?'active':'')+'">'+t.label+'</button>').join('');$('mapTypeTabs').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{state.mapType=b.dataset.maptype;renderMapTabs();renderMap();}));}
-    function renderMap(){const assets=state.assets.filter(a=>state.mapType==='all'||a.type===state.mapType);$('mapMarkers').innerHTML=assets.filter(a=>a.x!==''&&a.x!=null&&a.y!==''&&a.y!=null).map(a=>{const status=mapStatus(a),glyph=status==='green'?'✓':status==='blue'?'NA':status==='red'?'!':'·';return '<button class="marker '+status+'" title="'+escapeHtml((byKey[a.type]?.label||a.type)+' · '+a.serie+' · '+mapStatusLabel(status))+'" style="left:'+Number(a.x)+'%;top:'+Number(a.y)+'%" data-asset="'+escapeHtml(a.type+'|'+a.serie)+'">'+glyph+'</button>';}).join('');$('mapMarkers').querySelectorAll('.marker').forEach(b=>b.addEventListener('click',ev=>{ev.stopPropagation();const [type,serie]=b.dataset.asset.split('|');const a=state.assets.find(x=>x.type===type&&norm(x.serie)===norm(serie));if(a)openLocation(a);}));$('mapAssetList').innerHTML=assets.length?assets.map(a=>{const status=mapStatus(a),located=a.x!==''&&a.x!=null&&a.y!==''&&a.y!=null;return '<div class="asset-line"><span class="asset-dot '+status+'"></span><span><strong>'+escapeHtml(a.serie)+' · '+escapeHtml(byKey[a.type]?.prefix||'')+'</strong><small>'+escapeHtml(a.department||'Sin departamento')+' · '+escapeHtml(a.subArea||'Sin subárea')+' · '+escapeHtml(a.locationDescription||a.location||'Sin descripción de ubicación')+' · '+mapStatusLabel(status)+'</small></span><button class="btn small" data-locate="'+escapeHtml(a.type+'|'+a.serie)+'">'+(located?'Cambiar ubicación':'Ubicar')+'</button></div>';}).join(''):'<div class="card muted">No hay inventario cargado. Usa Registrar inventario para agregar equipos.</div>';$('mapAssetList').querySelectorAll('[data-locate]').forEach(b=>b.addEventListener('click',()=>{const [type,serie]=b.dataset.locate.split('|');const a=state.assets.find(x=>x.type===type&&norm(x.serie)===norm(serie));if(a)openLocation(a);}));}
+    function renderMap(){
+      const assets=state.assets.filter(a=>state.mapType==='all'||a.type===state.mapType);
+      const markers=$('mapMarkers');
+      markers.replaceChildren();
+      closeMarkerDetail();
+      assets.filter(a=>a.x!==''&&a.x!=null&&a.y!==''&&a.y!=null).forEach(a=>{
+        const status=mapStatus(a), b=document.createElement('button');
+        b.className='marker '+status;
+        b.style.left=Number(a.x)+'%';b.style.top=Number(a.y)+'%';
+        const check=latestCheck(a), hasIssue=check&&(check.result==='NOK'||(check.answers||[]).some(r=>r.response==='NOOK'));
+        b.textContent=status==='green'?'✓':status==='blue'?'NA':hasIssue?'!':'·';
+        b.setAttribute('aria-label',(byKey[a.type]?.label||a.type)+' '+a.serie+' · '+mapStatusLabel(status));
+        b.addEventListener('mouseenter',()=>showMarkerDetail(a,b));
+        b.addEventListener('focus',()=>showMarkerDetail(a,b));
+        b.addEventListener('click',e=>{e.stopPropagation();showMarkerDetail(a,b,true);});
+        markers.appendChild(b);
+      });
+      $('mapAssetList').innerHTML=assets.length?assets.map((a,i)=>{
+        const status=mapStatus(a),located=a.x!==''&&a.x!=null&&a.y!==''&&a.y!=null;
+        return '<div class="asset-line"><span class="asset-dot '+status+'"></span><span><strong>'+escapeHtml(a.serie)+'</strong><small>'+escapeHtml(a.department||'Sin departamento')+' · '+escapeHtml(a.subArea||'')+' · '+escapeHtml(a.locationDescription||a.location||'Sin ubicación')+' · '+mapStatusLabel(status)+'</small></span><button class="btn small" data-index="'+i+'">'+(located?'Cambiar ubicación':'Ubicar')+'</button></div>';
+      }).join(''):'<div class="card muted">No hay inventario cargado.</div>';
+      $('mapAssetList').querySelectorAll('[data-index]').forEach(b=>b.addEventListener('click',()=>openLocation(assets[Number(b.dataset.index)])));
+    }
+    function closeMarkerDetail(){
+      document.getElementById('markerDetail')?.remove();
+    }
+    function showMarkerDetail(asset,button,pinned=false){
+      closeMarkerDetail();
+      const c=latestCheck(asset), issues=(c?.answers||[]).filter(a=>a.response==='NOOK');
+      const box=document.createElement('div');box.id='markerDetail';box.className='marker-detail';box.setAttribute('role','status');
+      const heading=document.createElement('strong');heading.textContent=(byKey[asset.type]?.label||asset.type)+' · '+asset.serie;box.appendChild(heading);
+      const info=document.createElement('p');info.textContent=mapStatusLabel(mapStatus(asset))+(c?' · '+(c.date||''):' · Sin check registrado');box.appendChild(info);
+      if(issues.length){
+        const ul=document.createElement('ul');
+        issues.forEach(a=>{const li=document.createElement('li');li.textContent=a.question+(a.observation?' · '+a.observation:'');ul.appendChild(li);});box.appendChild(ul);
+      }else{const p=document.createElement('p');p.textContent='Sin puntos NO OK en el último check.';box.appendChild(p);}
+      if(pinned){const close=document.createElement('button');close.className='btn small';close.textContent='Cerrar';close.onclick=closeMarkerDetail;box.appendChild(close);}
+      document.body.appendChild(box);
+      const r=button.getBoundingClientRect();box.style.left=Math.max(8,Math.min(r.left,window.innerWidth-box.offsetWidth-8))+'px';box.style.top=Math.max(8,Math.min(r.bottom+6,window.innerHeight-box.offsetHeight-8))+'px';
+      if(!pinned)button.addEventListener('mouseleave',()=>{if(document.getElementById('markerDetail')===box)closeMarkerDetail();},{once:true});
+    }
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMarkerDetail();});
     function renderRecords(){const typeFilter=$('recordTypeFilter').value||'all';const records=state.checks.filter(c=>(typeFilter==='all'||c.type===typeFilter)&&(c.answers||[]).some(a=>a.response==='NOOK')).sort((a,b)=>String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||'')));$('recordSummary').textContent=records.length+' check(s) con respuestas NOOK. El libro guarda todas las respuestas, incluyendo OK y NA.';$('recordsList').innerHTML=records.length?records.map(c=>'<article class="record"><h4>'+escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+escapeHtml(c.numero||'—')+' · '+escapeHtml(c.department||'Sin departamento')+' · '+escapeHtml(c.location||'Sin ubicación')+' · '+escapeHtml(c.date||'')+' · SAP '+escapeHtml(c.sap||'—')+'</div>'+(c.answers||[]).filter(a=>a.response==='NOOK').map(a=>'<div class="finding"><strong>NO OK · '+escapeHtml(a.question)+'</strong><p>'+escapeHtml(a.observation||'Sin observación adicional')+'</p></div>').join('')+'</article>').join(''):'<div class="card muted">No hay respuestas NOOK registradas.</div>';}
     function renderPendingChecks(){const queue=state.pendingChecks||[];$('pendingCount').textContent=queue.length;$('sendPendingChecks').disabled=!queue.length||state.sendingQueue;$('pendingChecksList').innerHTML=queue.length?queue.map(c=>'<article class="record queued-check"><h4>'+escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+escapeHtml(c.numero||'—')+' · QR '+escapeHtml(c.qr||c.serie)+' · Departamento '+escapeHtml(c.department||'—')+' · '+escapeHtml(c.date||'')+' · '+(c.result==='NOK'?'NO OK':c.result==='NA'?'NA':'OK')+' · '+(c.answers||[]).length+' respuestas · Pendiente de envío</div></article>').join(''):'<div class="muted">Aún no hay checks guardados para enviar.</div>';}
     async function uploadPendingQueue(){if(state.sendingQueue||!state.pendingChecks.length)return;state.sendingQueue=true;let sent=0;$('pendingStatus').className='statusline';$('pendingStatus').textContent='Enviando '+state.pendingChecks.length+' check(s)…';renderPendingChecks();for(const check of [...state.pendingChecks]){try{await runServer('saveCheck',check);connectionStatus(true,'Google Sheets conectado · enviando checks');state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);persistPendingChecks();sent++;$('pendingStatus').textContent='Enviados '+sent+' de la lista…';renderPendingChecks();}catch(error){connectionStatus(false,'Sin conexión a Google Sheets · checks pendientes protegidos');$('pendingStatus').className='statusline error';$('pendingStatus').textContent='Se enviaron '+sent+' check(s). Los restantes siguen guardados en este dispositivo. '+error.message;break;}}if(sent&&state.pendingChecks.length===0){try{const data=await runServer('getAppData');state.assets=data.assets||[];state.checks=data.checks||[];connectionStatus(true,'Google Sheets conectado · semáforos actualizados');$('pendingStatus').className='statusline ok';$('pendingStatus').textContent='Todos los checks de la lista se enviaron a Google Sheets.';renderAll();}catch(error){$('pendingStatus').className='statusline ok';$('pendingStatus').textContent='Los checks se enviaron. Los semáforos se actualizarán al recuperar la conexión.';}}else if(sent&&state.pendingChecks.length){$('pendingStatus').className='statusline error';}state.sendingQueue=false;renderPendingChecks();}
@@ -150,8 +205,27 @@
     function setView(name){state.activeView=name;document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==name+'View'));document.querySelectorAll('.nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));const title={home:'Panel general',register:'Registrar check',inventory:'Registrar inventario',records:'Gestión de registros',map:'Layout de mapa de riesgo',generator:'Generar checks'}[name];$('viewTitle').textContent=title;}
     document.querySelectorAll('.nav [data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));document.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.goto)));$('recordTypeFilter').addEventListener('change',renderRecords);$('refreshRecords').addEventListener('click',loadData);
     function qrPayload(type,series){const s=String(series||'').trim();return s.toUpperCase().startsWith(type.prefix)?s:type.prefix+'='+s;}
-    function parseQR(raw){const value=String(raw||'').trim();const upper=value.toUpperCase();const type=TYPES.find(t=>upper.startsWith(t.prefix));if(!type)return null;let serie=value.replace(new RegExp('^'+type.prefix+'\\s*(?:[=:._-]\\s*)?','i'),'').trim();if(!serie)serie=value;return {type,serie,qr:value};}
-    function processQr(raw){const parsed=parseQR(raw);if(!parsed){$('scanStatus').className='statusline error';$('scanStatus').textContent='No se reconoce el prefijo. Usa EXT, REG, ESC, CAN, AUT, BOM o HID.';return;}const asset=state.assets.find(a=>a.type===parsed.type.key&&(norm(a.serie)===norm(parsed.serie)||norm(a.serie)===norm(parsed.qr)))||{type:parsed.type.key,serie:parsed.serie,numero:'',department:'',location:'',x:'',y:''};renderQuestionnaire(asset,parsed.qr);$('scanStatus').className='statusline ok';$('scanStatus').textContent='QR detectado: '+parsed.type.label+' · Serie '+parsed.serie;setView('register');}
+    function parseQR(raw){
+      const value=String(raw||'').trim(), upper=norm(value);
+      const type=TYPES.find(t=>upper.startsWith(t.prefix));
+      if(!type)return null;
+      const serie=value.slice(type.prefix.length).replace(/^\s*[=:._-]?\s*/,'').trim();
+      return {type,serie:serie||value,qr:value};
+    }
+    function processQr(raw){
+      const parsed=parseQR(raw), value=norm(raw);
+      const candidates=state.assets.filter(a=>{
+        const keys=[a.serie,a.numero, a.serie?qrPayload(byKey[a.type],a.serie):''].filter(Boolean).map(norm);
+        return keys.includes(value)||(parsed&&a.type===parsed.type.key&&keys.includes(norm(parsed.serie)));
+      });
+      const matches=parsed?candidates.filter(a=>a.type===parsed.type.key):candidates;
+      if(matches.length>1){$('scanStatus').className='statusline error';$('scanStatus').textContent='El código coincide con varios equipos. Revisa el inventario.';return;}
+      const asset=matches[0];
+      if(!asset){$('scanStatus').className='statusline error';$('scanStatus').textContent='No se encontró el equipo en el inventario consultado. Revisa el código y la conexión.';$('checkForm').classList.add('hidden');return;}
+      renderQuestionnaire({...asset,numero:asset.numero||asset.serie,location:asset.location||[asset.subArea,asset.locationDescription].filter(Boolean).join(' · ')},String(raw).trim());
+      $('scanStatus').className='statusline ok';$('scanStatus').textContent='Equipo encontrado · '+(byKey[asset.type]?.label||asset.type)+' · '+asset.serie;
+      setView('register');
+    }
     $('manualScan').addEventListener('click',()=>processQr($('manualQr').value));$('manualQr').addEventListener('keydown',e=>{if(e.key==='Enter')processQr($('manualQr').value);});
     $('startScanner').addEventListener('click',async()=>{if(!window.Html5Qrcode){$('scanStatus').className='statusline error';$('scanStatus').textContent='No se cargó la librería del lector. Escribe el QR en el campo manual.';return;}try{$('qrReader').classList.remove('hidden');$('stopScanner').classList.remove('hidden');state.scan=new Html5Qrcode('qrReader');await state.scan.start({facingMode:'environment'},{fps:10,qrbox:{width:240,height:240}},async text=>{await stopScanner();processQr(text);},()=>{});$('scanStatus').className='statusline';$('scanStatus').textContent='Apunta la cámara al código QR.';}catch(e){$('scanStatus').className='statusline error';$('scanStatus').textContent='No fue posible abrir la cámara: '+e.message+'. Puedes capturar el código manualmente.';$('qrReader').classList.add('hidden');$('stopScanner').classList.add('hidden');}});
     async function stopScanner(){if(state.scan){try{await state.scan.stop();state.scan.clear();}catch(e){}state.scan=null;}$('qrReader').classList.add('hidden');$('stopScanner').classList.add('hidden');}
@@ -176,4 +250,3 @@
   </script>
 </body>
 </html>
-
