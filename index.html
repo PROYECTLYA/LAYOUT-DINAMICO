@@ -35,7 +35,11 @@
   </style>
 </head>
 <body>
-  <div class="shell">
+  <div id="storageConsent" class="card" role="region" aria-label="Permiso de almacenamiento" style="margin:12px;border:2px solid #009e57">
+  <h3>¿Permitir almacenamiento en este navegador?</h3>
+  <p>Para trabajar sin internet, la aplicación guardará una copia del inventario, recursos de la página y checks pendientes en este navegador. Cada usuario mantiene su propia copia. Pulsa Enviar para registrar los checks en Google Sheets.</p>
+  <div class="row"><button id="acceptStorage" class="btn primary">Aceptar y preparar</button><button id="declineStorage" class="btn">Continuar sin guardar</button></div>
+</div><div class="shell">
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">✓</div><div><h1>Territorio Seguro</h1><p>Checks de equipos de emergencia</p></div></div>
       <nav class="nav" aria-label="Menú principal">
@@ -46,7 +50,7 @@
         <button data-view="map">Layout de mapa de riesgo</button>
         <button data-view="generator">Generar checks</button>
       </nav>
-      <div class="side-note"><strong>Semáforo mensual</strong>Layout: gris sin ubicación/check, verde OK, rojo NO OK y azul NA.</div>
+      <div class="side-note"><strong>Uso sin internet</strong><div id="offlineStatus" role="status">Esperando autorización.</div><div id="storagePreference"></div><button id="manageStorage" class="btn small">Ver permiso</button></div><div class="side-note"><strong>Semáforo mensual</strong>Layout: gris sin ubicación/check, verde OK, rojo NO OK y azul NA.</div>
     </aside>
     <main class="main">
       <header class="topbar"><h2 id="viewTitle">Panel general</h2><div class="connection"><span class="dot" id="connectionDot"></span><span id="connectionText">Conectando con Google Sheets…</span></div></header>
@@ -58,6 +62,12 @@
       </section>
 
       <section class="view hidden" id="registerView">
+        <div class="card" style="margin-bottom:14px">
+          <div class="row spread">
+            <div><h3>Inventario para uso sin internet</h3><div id="offlineRegisterStatus" class="muted" role="status">Preparando copia local…</div></div>
+            <button id="syncOffline" class="btn">Actualizar copia local</button>
+          </div>
+        </div>
         <div class="card">
           <div class="row spread"><div><h3>Registrar check por QR</h3><div class="muted">El prefijo selecciona el cuestionario: EXT, REG, ESC, CAN, AUT, BOM o HID.</div></div><div class="row"><button id="startScanner" class="btn primary">Abrir lector QR</button><button id="stopScanner" class="btn hidden">Cerrar lector</button></div></div>
           <p id="scanStatus" class="statusline"></p><div id="qrReader" class="camera-box hidden"></div>
@@ -131,12 +141,73 @@
       }finally{clearTimeout(timer);}
     }
     function loadLocalArray(key){try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value:[];}catch{return[];}}
-    function persistPendingChecks(){localStorage.setItem('tsPendingChecks',JSON.stringify(state.pendingChecks));}
+    function persistPendingChecks(){if(storageAllowed)localStorage.setItem('tsPendingChecks',JSON.stringify(state.pendingChecks));}
     function connectionStatus(connected,text){state.connected=connected;$('connectionDot').classList.toggle('live',connected);$('connectionText').textContent=text;}
-    async function fetchSheetData(){const data=await runServer('getAppData');state.assets=data.assets||[];state.checks=data.checks||[];connectionStatus(true,'Google Sheets conectado');return data;}
-    async function loadData(){state.pendingChecks=loadLocalArray('tsPendingChecks');state.assets=[];state.checks=[];try{await fetchSheetData();}catch(error){connectionStatus(false,'Sin conexión a Google Sheets · inventario no consultado');}$('layoutMap').src=MAP_URL;$('modalMapImage').src=MAP_URL;renderAll();}
-    async function refreshSemaphores(){if(state.polling)return;state.polling=true;try{await fetchSheetData();connectionStatus(true,'Google Sheets conectado · semáforos actualizados');renderAll();}catch(error){connectionStatus(false,'Sin conexión a Google Sheets · datos pendientes de consulta');}finally{state.polling=false;}}
-    window.addEventListener('online',refreshSemaphores);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSemaphores();});setInterval(refreshSemaphores,60000);
+    const CACHE_DB='territorioSeguroOffline', CONSENT_KEY='tsBrowserStorageConsent';
+    let storageAllowed=false;
+    try{storageAllowed=localStorage.getItem(CONSENT_KEY)==='yes';}catch(e){}
+    function offlineStatus(message){for(const id of ['offlineStatus','offlineRegisterStatus']){const el=$(id);if(el)el.textContent=message;}}
+    function openOfflineDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open(CACHE_DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('snapshots');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+    async function offlineSnapshot(value){
+      if(!storageAllowed)throw Error('Almacenamiento no autorizado');
+      const db=await openOfflineDB();return new Promise((resolve,reject)=>{
+        const tx=db.transaction('snapshots',value===undefined?'readonly':'readwrite'),s=tx.objectStore('snapshots');
+        const r=value===undefined?s.get('inventory'):s.put(value,'inventory');
+        tx.oncomplete=()=>{db.close();resolve(r.result);};tx.onerror=tx.onabort=()=>{db.close();reject(tx.error);};
+      });
+    }
+    async function fetchSheetData(){
+      if(!navigator.onLine)throw Error('Sin internet');
+      const data=await runServer('getAppData');state.assets=data.assets||[];state.checks=data.checks||[];
+      if(storageAllowed){try{
+        const latest=new Map();for(const c of state.checks){const k=c.type+'|'+norm(c.serie),o=latest.get(k);if(!o||String(c.timestamp||c.date)>String(o.timestamp||o.date))latest.set(k,c);}
+        const savedAt=new Date().toISOString();await offlineSnapshot({assets:state.assets,checks:[...latest.values()],savedAt});
+        offlineStatus('Copia del navegador actualizada · '+new Date(savedAt).toLocaleString('es-MX'));
+      }catch(e){offlineStatus('No se pudo guardar la copia en el navegador.');}}
+      connectionStatus(true,'Google Sheets conectado');return data;
+    }
+    async function prepareOffline(){
+      if(!storageAllowed)return;
+      if(!('serviceWorker' in navigator)||!window.isSecureContext){offlineStatus('Este navegador no permite preparar el modo sin internet.');return;}
+      try{
+        await navigator.serviceWorker.register('./sw.js');
+        const r=await navigator.serviceWorker.ready;r.active?.postMessage({type:'CACHE_ASSETS'});
+      }catch(e){offlineStatus('No se pudo preparar la página sin conexión.');}
+    }
+    navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OFFLINE_READY')offlineStatus(e.data.complete?'Recursos preparados para uso sin internet.':'Faltan recursos. Reintenta con internet.');});
+    async function restoreSnapshot(){
+      if(!storageAllowed)return;try{const s=await offlineSnapshot();if(s){state.assets=s.assets||[];state.checks=s.checks||[];offlineStatus('Copia del '+new Date(s.savedAt).toLocaleString('es-MX'));}else offlineStatus('Sin copia. Conéctate para preparar el inventario.');}
+      catch(e){offlineStatus('No se pudo abrir la copia del navegador.');}
+    }
+    async function refreshSemaphores(){
+      if(state.polling||!navigator.onLine)return;state.polling=true;
+      try{await fetchSheetData();renderAll();}catch(e){connectionStatus(false,'Sin conexión a Google Sheets');}finally{state.polling=false;}
+    }
+    async function enableStorage(){
+      try{localStorage.setItem(CONSENT_KEY,'yes');storageAllowed=true;}catch(e){offlineStatus('El navegador no permite guardar la preferencia.');return;}
+      $('storageConsent').classList.add('hidden');$('storagePreference').textContent='Almacenamiento autorizado.';
+      state.pendingChecks=loadLocalArray('tsPendingChecks');await restoreSnapshot();renderAll();
+      await prepareOffline();if(navigator.onLine)await refreshSemaphores();
+    }
+    $('acceptStorage').addEventListener('click',enableStorage);
+    $('declineStorage').addEventListener('click',()=>{$('storageConsent').classList.add('hidden');$('storagePreference').textContent='Modo de sesión. Los checks pendientes se perderán al cerrar.';offlineStatus('Sin almacenamiento autorizado.');});
+    $('manageStorage').addEventListener('click',()=>$('storageConsent').classList.remove('hidden'));
+    async function loadData(){
+      if(storageAllowed){state.pendingChecks=loadLocalArray('tsPendingChecks');await restoreSnapshot();}
+      $('layoutMap').src=MAP_URL;$('modalMapImage').src=MAP_URL;renderAll();
+      if(navigator.onLine)await refreshSemaphores();else connectionStatus(false,'Sin internet');
+    }
+    $('syncOffline').addEventListener('click',async()=>{
+      if(!storageAllowed){$('storageConsent').classList.remove('hidden');return;}
+      if(!navigator.onLine){offlineStatus('Sin internet. Se conserva la copia.');return;}
+      $('syncOffline').disabled=true;offlineStatus('Actualizando copia…');
+      try{await fetchSheetData();renderAll();await prepareOffline();}catch(e){offlineStatus('No se pudo actualizar. Se conserva la copia anterior.');}finally{$('syncOffline').disabled=false;}
+    });
+    window.addEventListener('online',refreshSemaphores);
+    window.addEventListener('offline',()=>connectionStatus(false,'Sin internet · captura de sesión'));
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSemaphores();});
+    setInterval(refreshSemaphores,60000);
+    if(storageAllowed){$('storageConsent').classList.add('hidden');$('storagePreference').textContent='Almacenamiento autorizado.';prepareOffline();}
     async function saveInventory(typeKey,rows){const type=byKey[typeKey];const payload=rows.map(r=>({numero:r.numero,serie:r.serie,department:r.department,qr:qrPayload(type,r.serie),type:typeKey}));await runServer('importInventory',typeKey,payload);await fetchSheetData();renderAll();}
     async function saveLocationData(location){await runServer('saveLocation',location);try{await fetchSheetData();renderAll();}catch(e){connectionStatus(false,'Datos guardados · actualización pendiente');}}
     function queueCheckLocally(check){state.pendingChecks.unshift(check);try{persistPendingChecks();}catch(error){state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);throw new Error('No se pudo guardar el check en el almacenamiento local del navegador. Libera espacio y vuelve a intentarlo.');}renderAll();}
@@ -246,6 +317,7 @@
     $('generateChecks').addEventListener('click',async()=>{const type=byKey[$('genType').value];if(!state.generatorRows.length)return;try{$('generatorStatus').className='statusline';$('generatorStatus').textContent='Registrando inventario y generando códigos…';await saveInventory(type.key,state.generatorRows);$('genPreview').replaceChildren(...state.generatorRows.map((r,i)=>createPrintCard(r,i,type)));$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' checks listos. El QR lleva el prefijo '+type.prefix+' y el dato SERIE.';$('printChecks').classList.remove('hidden');}catch(e){$('generatorStatus').className='statusline error';$('generatorStatus').textContent='No se pudo registrar el inventario: '+e.message;}});$('printChecks').addEventListener('click',()=>window.print());
     window.addEventListener('keydown',e=>{const refreshKey=e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r');if(refreshKey&&state.pendingChecks.length){e.preventDefault();$('pendingStatus').className='statusline error';$('pendingStatus').textContent='Hay '+state.pendingChecks.length+' check(s) guardados localmente. Usa las pestañas para navegar y envía la lista cuando tengas conexión; los datos permanecen almacenados en este dispositivo.';setView('register');}});
     window.addEventListener('beforeunload',e=>{if(state.pendingChecks.length){e.preventDefault();e.returnValue='';}});
+    if(!navigator.onLine)connectionStatus(false,'Sin internet · captura local');
     loadData();
   </script>
 </body>
