@@ -5,7 +5,7 @@
   <base target="_top">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Territorio Seguro · Checks de emergencia</title>
+  <title>LAYOUT DINAMICO · Checks de emergencia</title>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
@@ -43,7 +43,7 @@
   <div class="row"><button id="acceptStorage" class="btn primary">Aceptar y preparar</button><button id="declineStorage" class="btn">Continuar sin guardar</button></div>
 </div><div class="shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark">✓</div><div><h1>Territorio Seguro</h1><p>Checks de equipos de emergencia</p></div></div>
+      <div class="brand"><div class="brand-mark">✓</div><div><h1>LAYOUT DINAMICO</h1><p>Checks de equipos de emergencia</p></div></div>
       <nav class="nav" aria-label="Menú principal">
         <button class="active" data-view="home">Inicio</button>
         <button data-view="register">Registrar</button>
@@ -80,7 +80,7 @@
       </section>
 
       <section class="view hidden" id="recordsView">
-        <div class="card"><div class="row spread"><div><h3>Respuestas NOOK</h3><div id="recordSummary" class="muted">Se muestran solo preguntas con resultado NOOK; todas las respuestas quedan registradas.</div></div><div class="row"><select id="recordTypeFilter" aria-label="Filtrar por equipo"><option value="all">Todos los equipos</option></select><button id="refreshRecords" class="btn small">Actualizar</button></div></div></div>
+        <div class="card"><div class="row spread"><div><h3>Registros de checks</h3><div id="recordSummary" class="muted">Consulta de checks confirmados en Google Sheets.</div></div><div class="row"><select id="recordTypeFilter" aria-label="Filtrar por equipo"><option value="all">Todos los equipos</option></select><button id="refreshRecords" class="btn small">Actualizar</button></div></div></div>
         <div class="records" id="recordsList" style="margin-top:12px"></div>
       </section>
 
@@ -324,12 +324,57 @@
       if(!pinned)button.addEventListener('mouseleave',()=>{if(document.getElementById('markerDetail')===box)closeMarkerDetail();},{once:true});
     }
     document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMarkerDetail();});
-    function renderRecords(){const typeFilter=$('recordTypeFilter').value||'all';const records=state.checks.filter(c=>(typeFilter==='all'||c.type===typeFilter)&&(c.answers||[]).some(a=>a.response==='NOOK')).sort((a,b)=>String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||'')));$('recordSummary').textContent=records.length+' check(s) con respuestas NOOK. El libro guarda todas las respuestas, incluyendo OK y NA.';$('recordsList').innerHTML=records.length?records.map(c=>'<article class="record"><h4>'+escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+escapeHtml(c.numero||'—')+' · '+escapeHtml(c.department||'Sin departamento')+' · '+escapeHtml(c.location||'Sin ubicación')+' · '+escapeHtml(c.date||'')+' · SAP '+escapeHtml(c.sap||'—')+'</div>'+(c.answers||[]).filter(a=>a.response==='NOOK').map(a=>'<div class="finding"><strong>NO OK · '+escapeHtml(a.question)+'</strong><p>'+escapeHtml(a.observation||'Sin observación adicional')+'</p></div>').join('')+'</article>').join(''):'<div class="card muted">No hay respuestas NOOK registradas.</div>';}
+
+    let recordsLoaded = false;
+    let recordsRequest = 0;
+    function renderRecords(){
+      const filter=$('recordTypeFilter').value||'all';
+      if(!recordsLoaded){
+        $('recordSummary').textContent='Consulta los registros de Google Sheets.';
+        $('recordsList').replaceChildren();
+        return;
+      }
+      const records=state.checks.filter(c=>filter==='all'||c.type===filter)
+        .sort((a,b)=>String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||'')));
+      $('recordSummary').textContent=records.length+' check(s) registrados en Google Sheets.';
+      $('recordsList').innerHTML=records.length?records.map(c=>{
+        const answers=Array.isArray(c.answers)?c.answers:[];
+        const issues=answers.filter(a=>['NOK','NOOK'].includes(normalizedAnswer(a.response)));
+        const result=issues.length?'NO OK':answers.some(a=>normalizedAnswer(a.response)==='OK')?'OK':'Sin resultado';
+        return '<article class="record" style="border-left-color:'+(result==='OK'?'#16a34a':'#d92d20')+'"><h4>'+
+          escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+
+          escapeHtml(c.numero||'—')+' · '+escapeHtml(c.department||'Sin departamento')+' · '+
+          escapeHtml(c.location||'Sin ubicación')+' · '+escapeHtml(c.date||'')+' · SAP '+escapeHtml(c.sap||'—')+
+          ' · '+result+'</div><details><summary>Ver respuestas ('+answers.length+')</summary>'+
+          answers.map(a=>'<div class="'+(['NOK','NOOK'].includes(normalizedAnswer(a.response))?'finding':'question')+'"><strong>'+
+            escapeHtml(a.question)+'</strong><p>'+escapeHtml(a.response==='NOOK'?'NO OK':a.response||'—')+
+            (a.observation?' · '+escapeHtml(a.observation):'')+'</p></div>').join('')+'</details></article>';
+      }).join(''):'<div class="card muted">No hay registros para este filtro.</div>';
+    }
+    async function refreshRecordsFromSheets(){
+      const request=++recordsRequest;
+      recordsLoaded=false;
+      $('recordsList').replaceChildren();
+      $('recordSummary').textContent='Consultando Google Sheets…';
+      $('refreshRecords').disabled=true;
+      try{
+        if(!navigator.onLine)throw Error('Sin internet');
+        const data=await runServer('getAppData');
+        if(!Array.isArray(data.checks))throw Error('Respuesta de Sheets incompleta');
+        if(request!==recordsRequest)return;
+        state.checks=data.checks;
+        recordsLoaded=true;
+        renderRecords();
+      }catch(error){
+        if(request!==recordsRequest)return;
+        $('recordSummary').textContent='No se pudieron consultar los registros de Google Sheets. '+error.message;
+      }finally{if(request===recordsRequest)$('refreshRecords').disabled=false;}
+    }
     function renderPendingChecks(){const queue=state.pendingChecks||[];$('pendingCount').textContent=queue.length;$('sendPendingChecks').disabled=!queue.length||state.sendingQueue;$('pendingChecksList').innerHTML=queue.length?queue.map(c=>'<article class="record queued-check"><h4>'+escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+escapeHtml(c.numero||'—')+' · QR '+escapeHtml(c.qr||c.serie)+' · Departamento '+escapeHtml(c.department||'—')+' · '+escapeHtml(c.date||'')+' · '+(c.result==='NOK'?'NO OK':c.result==='NA'?'NA':'OK')+' · '+(c.answers||[]).length+' respuestas · Pendiente de envío</div></article>').join(''):'<div class="muted">Aún no hay checks guardados para enviar.</div>';}
     async function uploadPendingQueue(){if(state.sendingQueue||!state.pendingChecks.length)return;state.sendingQueue=true;let sent=0;$('pendingStatus').className='statusline';$('pendingStatus').textContent='Enviando '+state.pendingChecks.length+' check(s)…';renderPendingChecks();for(const check of [...state.pendingChecks]){try{await runServer('saveCheck',check);connectionStatus(true,'Google Sheets conectado · enviando checks');state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);persistPendingChecks();sent++;$('pendingStatus').textContent='Enviados '+sent+' de la lista…';renderPendingChecks();}catch(error){connectionStatus(false,'Sin conexión a Google Sheets · checks pendientes protegidos');$('pendingStatus').className='statusline error';$('pendingStatus').textContent='Se enviaron '+sent+' check(s). Los restantes siguen guardados en este dispositivo. '+error.message;break;}}if(sent&&state.pendingChecks.length===0){try{await fetchSheetData();state.sheetStatusFresh=true;connectionStatus(true,'Google Sheets conectado · semáforos actualizados');$('pendingStatus').className='statusline ok';$('pendingStatus').textContent='Todos los checks de la lista se enviaron a Google Sheets.';renderAll();}catch(error){$('pendingStatus').className='statusline ok';$('pendingStatus').textContent='Los checks se enviaron. Los semáforos se actualizarán al recuperar la conexión.';}}else if(sent&&state.pendingChecks.length){$('pendingStatus').className='statusline error';}state.sendingQueue=false;renderPendingChecks();}
     $('sendPendingChecks').addEventListener('click',uploadPendingQueue);
-    function setView(name){state.activeView=name;document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==name+'View'));document.querySelectorAll('.nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));const title={home:'Panel general',register:'Registrar check',inventory:'Registrar inventario',records:'Gestión de registros',map:'Layout de mapa de riesgo',generator:'Generar checks'}[name];$('viewTitle').textContent=title;}
-    document.querySelectorAll('.nav [data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));document.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.goto)));$('recordTypeFilter').addEventListener('change',renderRecords);$('refreshRecords').addEventListener('click',loadData);
+    function setView(name){state.activeView=name;if(name==='records')refreshRecordsFromSheets();document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==name+'View'));document.querySelectorAll('.nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));const title={home:'Panel general',register:'Registrar check',inventory:'Registrar inventario',records:'Gestión de registros',map:'Layout de mapa de riesgo',generator:'Generar checks'}[name];$('viewTitle').textContent=title;}
+    document.querySelectorAll('.nav [data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));document.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.goto)));$('recordTypeFilter').addEventListener('change',renderRecords);$('refreshRecords').addEventListener('click',refreshRecordsFromSheets);
     function qrPayload(type,series){const s=String(series||'').trim();return s.toUpperCase().startsWith(type.prefix)?s:type.prefix+'='+s;}
     function parseQR(raw){
       const value=String(raw||'').trim(), upper=norm(value);
@@ -370,8 +415,25 @@
     $('inventoryFile').addEventListener('change',async e=>{const file=e.target.files?.[0];$('generateChecks').disabled=true;state.generatorRows=[];$('generatorStatus').textContent='';if(!file)return;try{if(!window.XLSX)throw new Error('No se cargó el lector Excel.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',raw:false});const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',raw:false});const hi=data.findIndex(r=>r.some(c=>['NUMERO','SERIE','DEPARTAMENTO'].includes(norm(c))));if(hi<0)throw new Error('No encontré los encabezados NUMERO y SERIE.');const h=data[hi].map(norm),ni=h.indexOf('NUMERO'),si=h.indexOf('SERIE'),di=h.indexOf('DEPARTAMENTO');if(ni<0||si<0||di<0)throw new Error('El archivo necesita las columnas NUMERO, SERIE y Departamento. Descarga la plantilla actualizada.');state.generatorRows=data.slice(hi+1).map(r=>({numero:String(r[ni]??'').trim(),serie:String(r[si]??'').trim(),department:String(r[di]??'').trim()})).filter(r=>r.numero||r.serie);if(!state.generatorRows.length)throw new Error('No hay filas de datos.');if(state.generatorRows.some(r=>!r.serie))throw new Error('Cada fila debe tener un dato en SERIE.');if(state.generatorRows.some(r=>!r.department))throw new Error('Cada fila debe tener un dato en Departamento.');$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' fila(s) listas.';$('generateChecks').disabled=false;}catch(err){$('generatorStatus').className='statusline error';$('generatorStatus').textContent=err.message;}});
     function createPrintCard(row,index,type){const article=document.createElement('article');article.className='print-check';article.innerHTML='<img alt="Formato '+escapeHtml(type.label)+'" src="'+CHECK_TEMPLATES[type.key]+'">'+(type.key==='firefighter'?'<div class="fire-title">TARJETA DE INSPECCION – TRAJE DE BOMBERO</div>':'')+'<div class="gen-department">'+escapeHtml(row.department)+'</div><div class="gen-year">'+today().slice(0,4)+'</div><div class="gen-num">'+escapeHtml(row.numero)+'</div><div class="gen-qr"></div>';new QRCode(article.querySelector('.gen-qr'),{text:qrPayload(type,row.serie),width:180,height:180,correctLevel:QRCode.CorrectLevel.M});return article;}
     $('generateChecks').addEventListener('click',async()=>{const type=byKey[$('genType').value];if(!state.generatorRows.length)return;try{$('generatorStatus').className='statusline';$('generatorStatus').textContent='Registrando inventario y generando códigos…';await saveInventory(type.key,state.generatorRows);$('genPreview').replaceChildren(...state.generatorRows.map((r,i)=>createPrintCard(r,i,type)));$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' checks listos. El QR lleva el prefijo '+type.prefix+' y el dato SERIE.';$('printChecks').classList.remove('hidden');}catch(e){$('generatorStatus').className='statusline error';$('generatorStatus').textContent='No se pudo registrar el inventario: '+e.message;}});$('printChecks').addEventListener('click',()=>window.print());
-    window.addEventListener('keydown',e=>{const refreshKey=e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r');if(refreshKey&&state.pendingChecks.length){e.preventDefault();$('pendingStatus').className='statusline error';$('pendingStatus').textContent='Hay '+state.pendingChecks.length+' check(s) guardados localmente. Usa las pestañas para navegar y envía la lista cuando tengas conexión; los datos permanecen almacenados en este dispositivo.';setView('register');}});
-    window.addEventListener('beforeunload',e=>{if(state.pendingChecks.length){e.preventDefault();e.returnValue='';}});
+    let reloadConfirmed=false;
+    window.addEventListener('keydown',e=>{
+      const refreshKey=e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r');
+      if(refreshKey&&state.pendingChecks.length){
+        e.preventDefault();
+        if(window.confirm('Hay checks pendientes de enviar. Si recargas, los datos que no se hayan guardado en el navegador podrían perderse. ¿Deseas recargar?')){
+          reloadConfirmed=true;
+          window.location.reload();
+        }
+      }
+    });
+    window.addEventListener('beforeunload',e=>{
+      if(state.pendingChecks.length&&!reloadConfirmed){e.preventDefault();e.returnValue='';}
+    });
+    window.addEventListener('offline',()=>{
+      recordsRequest++;recordsLoaded=false;
+      $('refreshRecords').disabled=false;
+      if(state.activeView==='records')renderRecords();
+    });
     if(!navigator.onLine)connectionStatus(false,'Sin internet · captura local');
     loadData();
   </script>
