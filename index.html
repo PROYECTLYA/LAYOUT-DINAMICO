@@ -26,7 +26,7 @@
     .modal-backdrop{position:fixed;inset:0;background:#13271eb8;z-index:20;display:grid;place-items:center;padding:15px}.modal{width:min(940px,100%);max-height:94vh;overflow:auto;background:#fff;border-radius:10px;padding:18px}.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.modal-head h3{margin:0}.modal-map{position:relative;width:100%;aspect-ratio:1024/980;border:1px solid var(--line);overflow:hidden;cursor:crosshair}.modal-map img{width:100%;height:100%;object-fit:fill}.draft-pin{position:absolute;width:22px;height:22px;border:3px solid white;background:#1769aa;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
     @media(max-width:1000px){.shell{grid-template-columns:190px 1fr}.main{padding:20px}.summary-grid{grid-template-columns:repeat(2,1fr)}.map-layout{grid-template-columns:1fr}.map-list{max-height:270px;grid-template-columns:repeat(2,1fr)}}
     @media(max-width:700px){.shell{display:block}.sidebar{padding:10px;border-right:0;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:9px;padding:4px 5px 10px}.brand p{display:none}.brand h1{margin:0}.brand-mark{width:30px;height:30px}.nav{grid-template-columns:repeat(5,minmax(90px,1fr));overflow:auto}.nav button{padding:9px 8px;font-size:11px}.side-note{display:none}.main{padding:16px 11px}.topbar h2{font-size:19px}.connection{font-size:10px}.hero{padding:17px;flex-direction:column}.summary-grid{gap:8px}.summary-card{padding:11px}.summary-card strong{font-size:22px}.type-grid,.two-col,.form-grid{grid-template-columns:1fr}.type-card{grid-template-columns:34px 1fr}.counts{grid-column:2;justify-content:flex-start}.gen-controls{grid-template-columns:1fr}.map-list{grid-template-columns:1fr}.map-canvas{min-height:260px}}
-    @page{size:16in 9in;margin:0}@media print{body{background:#fff}.shell>*:not(.main){display:none!important}.main{display:contents}.topbar,.view:not(#generatorView),#generatorView>*:not(#genPreview){display:none!important}#generatorView{display:block!important}#genPreview{display:block!important}.print-check{width:16in;height:9in;max-width:none;margin:0;border:0;page-break-after:always;break-after:page}.print-check:last-child{page-break-after:auto;break-after:auto}}
+    @page{size:letter portrait;margin:0}@media print{body{background:#fff}.shell>*:not(.main){display:none!important}.main{display:contents}.topbar,.view:not(#generatorView),#generatorView>*:not(#genPreview){display:none!important}#generatorView{display:block!important}#genPreview{display:block!important}.print-check{width:100%;height:auto;aspect-ratio:16/9;max-width:none;margin:0;border:0;break-inside:avoid;page-break-inside:avoid}.print-check:last-child{page-break-after:auto;break-after:auto}}
   
     @keyframes signalBlink {0%,100%{opacity:1}50%{opacity:.48}}
     .marker.green,.marker.red,.marker.blue{animation:signalBlink 1.4s ease-in-out infinite}
@@ -35,7 +35,79 @@
     .marker-detail ul{padding-left:20px;margin:8px 0}.marker-detail li{margin:5px 0}
     @media(prefers-reduced-motion:reduce){.marker.green,.marker.red,.marker.blue{animation:none}}
       .marker.unavailable,.asset-dot.unavailable,.asset-dot.unlocated{background:#8a8f8c}.marker.unavailable{animation:none}
-  </style>
+      /* Paleta LAYOUT DINAMICO. El sistema operativo elige el modo. */
+    :root{
+      color-scheme:light;
+      --charcoal:#2A2F35;--slate:#5B6770;--gold:#F2C14E;--cream:#FFF4D6;--mist:#9AA5B1;
+      --bg:var(--cream);--card:#FFFAEE;--surface:#FFF8E5;--surface-2:#F4E7C4;
+      --ink:var(--charcoal);--muted:#495761;--line:#C8C5B7;
+      --green:var(--gold);--green2:var(--slate);--green-soft:#F8E4A5;--yellow:var(--gold);
+      --red:#B42318;--red-soft:#FDE8E5;--bad-ink:#A51D14;
+      --ok-ink:#14633D;--ok-soft:#DDEEE1;--blue:#376586;
+      --button-ink:var(--charcoal);--hero-ink:var(--cream);
+    }
+    @media(prefers-color-scheme:dark){
+      :root{
+        color-scheme:dark;
+        --bg:#20252A;--card:var(--charcoal);--surface:#333B42;--surface-2:#414B53;
+        --ink:var(--cream);--muted:var(--mist);--line:var(--slate);
+        --green-soft:#50462C;--red:#D9564D;--red-soft:#482E2E;--bad-ink:#FFAAA2;
+        --ok-ink:#9ADAB2;--ok-soft:#263F34;--blue:#9EC9E7;
+      }
+    }
+    body{background:var(--bg);color:var(--ink)}
+    .sidebar,.card,.summary-card,.asset-line,.record,.modal,.marker-detail{background:var(--card);color:var(--ink)}
+    .sidebar,.brand,.side-note,.question,.record,.asset-line,.marker-detail{border-color:var(--line)}
+    .brand-mark{background:var(--gold);color:var(--charcoal)}
+    .brand p,.side-note,.side-note strong,.muted,.connection,.summary-card .label,
+    .summary-card small,.type-card small,.field label,.asset-line small,.map-instructions,.record-meta{color:var(--muted)}
+    .nav button,.type-tabs button{color:var(--ink)}
+    .nav button:hover,.btn:hover,.type-tabs button:hover{background:var(--surface-2)}
+    .nav button.active,.type-tabs button.active{background:var(--green-soft);color:var(--ink);border-color:var(--gold)}
+    .nav button.active{box-shadow:inset 3px 0 var(--gold)}
+    .btn,.type-tabs button,.choice,.field input,.field select,.field textarea,
+    .manual-row input,.observation input{background:var(--surface);color:var(--ink);border-color:var(--line)}
+    .btn.primary,.btn.primary:hover{background:var(--gold);border-color:var(--gold);color:var(--button-ink)}
+    .btn.danger,.btn.danger:hover{background:var(--red);border-color:var(--red);color:#fff}
+    .btn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+      outline:2px solid var(--gold);outline-offset:2px
+    }
+    .hero{background:linear-gradient(115deg,var(--charcoal),var(--slate));color:var(--hero-ink)}
+    .hero p{color:var(--cream)}
+    .hero .btn{background:var(--gold);border-color:var(--gold);color:var(--charcoal)}
+    .type-icon,.pill{background:var(--surface-2);color:var(--ink)}
+    .pill.green,.count-chip.good{background:var(--ok-soft);color:var(--ok-ink)}
+    .pill.red,.count-chip.bad,.finding{background:var(--red-soft);color:var(--bad-ink)}
+    .finding{border-color:var(--line)}
+    .finding strong,.statusline.error{color:var(--bad-ink)}
+    .statusline.ok{color:var(--ok-ink)}
+    .statusline.warn{color:var(--ink);border-left:3px solid var(--gold);padding-left:8px}
+    .camera-box{background:var(--surface);border-color:var(--line)}
+    .choice input,.field input[type=checkbox],.field input[type=radio]{accent-color:var(--gold)}
+    .field input::placeholder,.manual-row input::placeholder,.field textarea::placeholder{color:var(--muted)}
+    input::file-selector-button{background:var(--surface-2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:5px 9px}
+    #storageConsent{border-color:var(--gold)!important}
+    .modal-backdrop{background:#2A2F35B8}
+    .marker-detail{border-color:var(--line);color:var(--ink)}
+    .summary-ok{color:var(--ok-ink)}.summary-bad{color:var(--bad-ink)}
+    .print-check{color:#172820;color-scheme:light;container-type:inline-size}
+    .gen-department,.gen-year,.gen-num{color:#172820}
+    .map-canvas,.modal-map{background:#fff}
+    /* Los semáforos conservan sus colores de estado. */
+    .dot.live,.marker.green,.asset-dot.green{background:#16A34A}
+    .marker.red,.asset-dot.red{background:#D92D20}
+    .marker.unavailable,.asset-dot.unavailable,.asset-dot.unlocated,.marker.pending,.asset-dot.pending{background:#8A8F8C}
+    .marker.unavailable,.marker.pending{animation:none}
+    @media(prefers-color-scheme:dark){
+      .card,.summary-card,.modal,.record,.asset-line{box-shadow:0 3px 12px #0003}
+      .btn.danger,.btn.danger:hover{color:#16191c}
+      .modal-map,.map-canvas,.print-check{color-scheme:light}
+    }
+    @media(prefers-reduced-motion:reduce){
+      .marker{animation:none!important}
+    }
+
+</style>
 </head>
 <body>
   <div id="storageConsent" class="card" role="region" aria-label="Permiso de almacenamiento" style="margin:12px;border:2px solid #009e57">
@@ -326,7 +398,7 @@
     function mapStatusLabel(status){return {unlocated:'Sin ubicación',unavailable:'Sin consulta vigente de Sheets',green:'OK',red:'Sin check vigente o NO OK'}[status]||status;}
     function counts(typeKey){const arr=state.assets.filter(a=>a.type===typeKey);return {total:arr.length,green:arr.filter(a=>assetStatus(a)==='green').length,red:arr.filter(a=>assetStatus(a)==='red').length};}
     function renderAll(){renderTypeSelectors();if(state.activeView==='home')renderHome();if(state.activeView==='map')renderMap();if(state.activeView==='records')renderRecords();renderPendingChecks();}
-    function renderHome(){const all=state.assets.length,green=state.assets.filter(a=>assetStatus(a)==='green').length,red=state.assets.filter(a=>assetStatus(a)==='red').length,checks=state.sheetStatusFresh?(state.monthlyCount??0):0;$('summaryCards').innerHTML='<div class="summary-card"><span class="label">Activos inventariados</span><strong>'+all+'</strong><small>Total de los siete tipos</small></div><div class="summary-card"><span class="label">En verde</span><strong style="color:#138746">'+green+'</strong><small>Al menos un OK y ningún NO OK en el último check del mes</small></div><div class="summary-card"><span class="label">En rojo</span><strong style="color:#d92d20">'+red+'</strong><small>Sin check vigente o con algún NO OK</small></div><div class="summary-card"><span class="label">Checks del mes</span><strong>'+checks+'</strong><small>'+thisMonth()+'</small></div>';$('homeTypeGrid').innerHTML=TYPES.map(t=>{const c=counts(t.key);return '<div class="card type-card"><div class="type-icon">'+t.prefix+'</div><div><strong>'+t.label+'</strong><small>'+c.total+' activo(s) · '+c.green+' vigente(s)</small></div><div class="counts"><span class="count-chip good">'+c.green+' verdes</span><span class="count-chip bad">'+c.red+' rojos</span></div></div>';}).join('');}
+    function renderHome(){const all=state.assets.length,green=state.assets.filter(a=>assetStatus(a)==='green').length,red=state.assets.filter(a=>assetStatus(a)==='red').length,checks=state.sheetStatusFresh?(state.monthlyCount??0):0;$('summaryCards').innerHTML='<div class="summary-card"><span class="label">Activos inventariados</span><strong>'+all+'</strong><small>Total de los siete tipos</small></div><div class="summary-card"><span class="label">En verde</span><strong class="summary-ok">'+green+'</strong><small>Al menos un OK y ningún NO OK en el último check del mes</small></div><div class="summary-card"><span class="label">En rojo</span><strong class="summary-bad">'+red+'</strong><small>Sin check vigente o con algún NO OK</small></div><div class="summary-card"><span class="label">Checks del mes</span><strong>'+checks+'</strong><small>'+thisMonth()+'</small></div>';$('homeTypeGrid').innerHTML=TYPES.map(t=>{const c=counts(t.key);return '<div class="card type-card"><div class="type-icon">'+t.prefix+'</div><div><strong>'+t.label+'</strong><small>'+c.total+' activo(s) · '+c.green+' vigente(s)</small></div><div class="counts"><span class="count-chip good">'+c.green+' verdes</span><span class="count-chip bad">'+c.red+' rojos</span></div></div>';}).join('');}
     function renderTypeSelectors(){
       const options=TYPES.map(t=>'<option value="'+t.key+'">'+t.label+'</option>').join('');
       for(const [id,markup] of [['genType',options],['inventoryType','<option value="">Selecciona el tipo de equipo</option>'+options],['recordTypeFilter','<option value="all">Todos los equipos</option>'+options]]){
@@ -533,8 +605,8 @@
     // Cada hoja se compone como una imagen de alta calidad antes de imprimir.
     const PRINT_SHEET_CSS = '@page{size:letter portrait;margin:0}' +
       'html,body{margin:0;padding:0;background:white}' +
-      '.print-toolbar{font:14px Arial,sans-serif;padding:12px;background:#eef5f1;position:sticky;top:0;z-index:1}' +
-      '.print-toolbar button{margin-right:8px;padding:8px 14px;cursor:pointer}' +
+      '.print-toolbar{font:14px Arial,sans-serif;padding:12px;background:#FFF4D6;color:#2A2F35;position:sticky;top:0;z-index:1}' +
+      '.print-toolbar button{margin-right:8px;padding:8px 14px;cursor:pointer;background:#F2C14E;color:#2A2F35;border:1px solid #5B6770;border-radius:5px}@media screen and (prefers-color-scheme:dark){.print-toolbar{background:#2A2F35;color:#FFF4D6}}' +
       '.print-sheet{width:8.5in;height:11in;overflow:hidden;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}' +
       '.print-sheet:last-child{break-after:auto;page-break-after:auto}' +
       '.print-sheet img{display:block;width:8.5in;height:11in}' +
@@ -620,10 +692,10 @@
       const ctx = canvas.getContext('2d');
       if (!ctx) throw Error('El navegador no pudo preparar la hoja.');
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const cardWidth = 1872, scale = cardWidth / 1280, cardHeight = 720 * scale;
-      const gap = (canvas.height - 2 * cardHeight) / 3, left = (canvas.width - cardWidth) / 2;
+      const cardWidth = canvas.width, scale = cardWidth / 1280, cardHeight = 720 * scale;
+      const slotHeight = canvas.height / 2, top = (slotHeight - cardHeight) / 2, left = 0;
       for (let i = 0; i < rows.length; i++) {
-        await drawPrintCard(ctx, template, rows[i], type, year, left, gap + i * (cardHeight + gap), scale);
+        await drawPrintCard(ctx, template, rows[i], type, year, left, top + i * slotHeight, scale);
       }
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .98));
       canvas.width = 1; canvas.height = 1;
