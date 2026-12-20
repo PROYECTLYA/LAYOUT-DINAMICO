@@ -289,8 +289,7 @@
     setInterval(()=>{checkMonthChange();if(!document.hidden)refreshSemaphores();},60000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkMonthChange();refreshSemaphores();}});
     if(storageAllowed){$('storageConsent').classList.add('hidden');$('storagePreference').textContent='Almacenamiento autorizado.';prepareOffline();}
-    async function saveInventory(typeKey,rows){const type=byKey[typeKey];const payload=rows.map(r=>({numero:r.numero,serie:r.serie,department:r.department,qr:qrPayload(type,r.serie),type:typeKey}));await runServer('importInventory',typeKey,payload);await fetchSheetData();renderAll();}
-    async function saveLocationData(location){await runServer('saveLocation',location);try{await fetchSheetData();renderAll();}catch(e){connectionStatus(false,'Datos guardados · actualización pendiente');}}
+        async function saveLocationData(location){await runServer('saveLocation',location);try{await fetchSheetData();renderAll();}catch(e){connectionStatus(false,'Datos guardados · actualización pendiente');}}
     function queueCheckLocally(check){state.pendingChecks.unshift(check);try{persistPendingChecks();}catch(error){state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);throw new Error('No se pudo guardar el check en el almacenamiento local del navegador. Libera espacio y vuelve a intentarlo.');}renderAll();}
     // Solo respuestas recibidas de Google Sheets determinan el estado.
     // Los checks pendientes y la copia del navegador quedan fuera del cálculo.
@@ -496,7 +495,40 @@
     function downloadExcelTemplate(){const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([['NUMERO','SERIE','Departamento']]);ws['!cols']=[{wch:22},{wch:34},{wch:28}];XLSX.utils.book_append_sheet(wb,ws,'Inventario');XLSX.writeFile(wb,'plantilla_inventario_checks.xlsx');}$('downloadTemplate').addEventListener('click',downloadExcelTemplate);
     $('inventoryFile').addEventListener('change',async e=>{const file=e.target.files?.[0];$('generateChecks').disabled=true;state.generatorRows=[];$('generatorStatus').textContent='';if(!file)return;try{if(!window.XLSX)throw new Error('No se cargó el lector Excel.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',raw:false});const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',raw:false});const hi=data.findIndex(r=>r.some(c=>['NUMERO','SERIE','DEPARTAMENTO'].includes(norm(c))));if(hi<0)throw new Error('No encontré los encabezados NUMERO y SERIE.');const h=data[hi].map(norm),ni=h.indexOf('NUMERO'),si=h.indexOf('SERIE'),di=h.indexOf('DEPARTAMENTO');if(ni<0||si<0||di<0)throw new Error('El archivo necesita las columnas NUMERO, SERIE y Departamento. Descarga la plantilla actualizada.');state.generatorRows=data.slice(hi+1).map(r=>({numero:String(r[ni]??'').trim(),serie:String(r[si]??'').trim(),department:String(r[di]??'').trim()})).filter(r=>r.numero||r.serie);if(!state.generatorRows.length)throw new Error('No hay filas de datos.');if(state.generatorRows.some(r=>!r.serie))throw new Error('Cada fila debe tener un dato en SERIE.');if(state.generatorRows.some(r=>!r.department))throw new Error('Cada fila debe tener un dato en Departamento.');$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' fila(s) listas.';$('generateChecks').disabled=false;}catch(err){$('generatorStatus').className='statusline error';$('generatorStatus').textContent=err.message;}});
     function createPrintCard(row,index,type){const article=document.createElement('article');article.className='print-check';article.innerHTML='<img alt="Formato '+escapeHtml(type.label)+'" src="'+CHECK_TEMPLATES[type.key]+'">'+(type.key==='firefighter'?'<div class="fire-title">TARJETA DE INSPECCION – TRAJE DE BOMBERO</div>':'')+'<div class="gen-department">'+escapeHtml(row.department)+'</div><div class="gen-year">'+today().slice(0,4)+'</div><div class="gen-num">'+escapeHtml(row.numero)+'</div><div class="gen-qr"></div>';new QRCode(article.querySelector('.gen-qr'),{text:qrPayload(type,row.serie),width:180,height:180,correctLevel:QRCode.CorrectLevel.M});return article;}
-    $('generateChecks').addEventListener('click',async()=>{const type=byKey[$('genType').value];if(!state.generatorRows.length)return;try{$('generatorStatus').className='statusline';$('generatorStatus').textContent='Registrando inventario y generando códigos…';await saveInventory(type.key,state.generatorRows);$('genPreview').replaceChildren(...state.generatorRows.map((r,i)=>createPrintCard(r,i,type)));$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' checks listos. El QR lleva el prefijo '+type.prefix+' y el dato SERIE.';$('printChecks').classList.remove('hidden');}catch(e){$('generatorStatus').className='statusline error';$('generatorStatus').textContent='No se pudo registrar el inventario: '+e.message;}});$('printChecks').addEventListener('click',()=>window.print());
+    let generatingChecks = false;
+    $('generateChecks').addEventListener('click', async () => {
+      const type = byKey[$('genType').value];
+      if (generatingChecks || !type || !state.generatorRows.length) return;
+      const rows = state.generatorRows.map(row => ({ ...row }));
+      generatingChecks = true;
+      $('generateChecks').disabled = true;
+      $('genType').disabled = true;
+      $('inventoryFile').disabled = true;
+      $('printChecks').classList.add('hidden');
+      $('genPreview').replaceChildren();
+      $('generatorStatus').className = 'statusline';
+      $('generatorStatus').textContent = 'Generando checks y códigos QR…';
+      try {
+        const cards = document.createDocumentFragment();
+        for (let i = 0; i < rows.length; i++) {
+          cards.appendChild(createPrintCard(rows[i], i, type));
+          if ((i + 1) % 30 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        $('genPreview').replaceChildren(cards);
+        $('generatorStatus').className = 'statusline ok';
+        $('generatorStatus').textContent = rows.length + ' checks listos. El QR lleva el prefijo ' + type.prefix + ' y el dato SERIE. No se modificó el inventario.';
+        $('printChecks').classList.remove('hidden');
+      } catch (error) {
+        $('generatorStatus').className = 'statusline error';
+        $('generatorStatus').textContent = 'No se pudieron generar los checks: ' + (error.message || error);
+      } finally {
+        generatingChecks = false;
+        $('generateChecks').disabled = !state.generatorRows.length;
+        $('genType').disabled = false;
+        $('inventoryFile').disabled = false;
+      }
+    });
+    $('printChecks').addEventListener('click',()=>window.print());
     let reloadConfirmed=false;
     window.addEventListener('keydown',e=>{
       const refreshKey=e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r');
