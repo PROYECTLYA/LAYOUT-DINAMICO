@@ -99,7 +99,7 @@
 
       <section class="view hidden" id="generatorView">
         <div class="card"><div class="row spread"><div><h3>Generador de checks</h3><div class="muted">Carga NUMERO, SERIE y Departamento. El año vigente se coloca automáticamente en cada check.</div></div><button id="downloadTemplate" class="btn">Descargar plantilla Excel</button></div>
-          <div class="gen-controls" style="margin-top:15px"><div class="field"><label for="genType">Tipo de equipo</label><select id="genType"></select></div><div class="field"><label for="inventoryFile">Archivo Excel</label><input type="file" id="inventoryFile" accept=".xlsx,.xls,.xlsm"></div><button id="generateChecks" class="btn primary" disabled>Generar checks</button><button id="printChecks" class="btn hidden">Imprimir / Guardar PDF</button></div><p id="generatorStatus" class="statusline"></p>
+          <div class="gen-controls" style="margin-top:15px"><div class="field"><label for="genType">Tipo de equipo</label><select id="genType"></select></div><div class="field"><label for="inventoryFile">Archivo Excel</label><input type="file" id="inventoryFile" accept=".xlsx,.xls,.xlsm"></div><button id="generateChecks" class="btn primary" disabled>Generar checks</button><button id="printChecks" class="btn hidden">Imprimir / Guardar PDF · 2 por hoja</button></div><p id="generatorStatus" class="statusline"></p>
         </div>
         <div id="genPreview" class="print-preview"></div>
       </section>
@@ -495,12 +495,13 @@
     function downloadExcelTemplate(){const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([['NUMERO','SERIE','Departamento']]);ws['!cols']=[{wch:22},{wch:34},{wch:28}];XLSX.utils.book_append_sheet(wb,ws,'Inventario');XLSX.writeFile(wb,'plantilla_inventario_checks.xlsx');}$('downloadTemplate').addEventListener('click',downloadExcelTemplate);
     $('inventoryFile').addEventListener('change',async e=>{const file=e.target.files?.[0];$('generateChecks').disabled=true;state.generatorRows=[];$('generatorStatus').textContent='';if(!file)return;try{if(!window.XLSX)throw new Error('No se cargó el lector Excel.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array',raw:false});const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:'',raw:false});const hi=data.findIndex(r=>r.some(c=>['NUMERO','SERIE','DEPARTAMENTO'].includes(norm(c))));if(hi<0)throw new Error('No encontré los encabezados NUMERO y SERIE.');const h=data[hi].map(norm),ni=h.indexOf('NUMERO'),si=h.indexOf('SERIE'),di=h.indexOf('DEPARTAMENTO');if(ni<0||si<0||di<0)throw new Error('El archivo necesita las columnas NUMERO, SERIE y Departamento. Descarga la plantilla actualizada.');state.generatorRows=data.slice(hi+1).map(r=>({numero:String(r[ni]??'').trim(),serie:String(r[si]??'').trim(),department:String(r[di]??'').trim()})).filter(r=>r.numero||r.serie);if(!state.generatorRows.length)throw new Error('No hay filas de datos.');if(state.generatorRows.some(r=>!r.serie))throw new Error('Cada fila debe tener un dato en SERIE.');if(state.generatorRows.some(r=>!r.department))throw new Error('Cada fila debe tener un dato en Departamento.');$('generatorStatus').className='statusline ok';$('generatorStatus').textContent=state.generatorRows.length+' fila(s) listas.';$('generateChecks').disabled=false;}catch(err){$('generatorStatus').className='statusline error';$('generatorStatus').textContent=err.message;}});
     function createPrintCard(row,index,type){const article=document.createElement('article');article.className='print-check';article.innerHTML='<img alt="Formato '+escapeHtml(type.label)+'" src="'+CHECK_TEMPLATES[type.key]+'">'+(type.key==='firefighter'?'<div class="fire-title">TARJETA DE INSPECCION – TRAJE DE BOMBERO</div>':'')+'<div class="gen-department">'+escapeHtml(row.department)+'</div><div class="gen-year">'+today().slice(0,4)+'</div><div class="gen-num">'+escapeHtml(row.numero)+'</div><div class="gen-qr"></div>';new QRCode(article.querySelector('.gen-qr'),{text:qrPayload(type,row.serie),width:180,height:180,correctLevel:QRCode.CorrectLevel.M});return article;}
-    let generatingChecks = false;
+    let generatingChecks = false, printBatch = null;
     $('generateChecks').addEventListener('click', async () => {
       const type = byKey[$('genType').value];
       if (generatingChecks || !type || !state.generatorRows.length) return;
       const rows = state.generatorRows.map(row => ({ ...row }));
       generatingChecks = true;
+      printBatch = null;
       $('generateChecks').disabled = true;
       $('genType').disabled = true;
       $('inventoryFile').disabled = true;
@@ -515,6 +516,7 @@
           if ((i + 1) % 30 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         }
         $('genPreview').replaceChildren(cards);
+        printBatch = { type, rows, year: today().slice(0, 4) };
         $('generatorStatus').className = 'statusline ok';
         $('generatorStatus').textContent = rows.length + ' checks listos. El QR lleva el prefijo ' + type.prefix + ' y el dato SERIE. No se modificó el inventario.';
         $('printChecks').classList.remove('hidden');
@@ -528,7 +530,163 @@
         $('inventoryFile').disabled = false;
       }
     });
-    $('printChecks').addEventListener('click',()=>window.print());
+    // Cada hoja se compone como una imagen de alta calidad antes de imprimir.
+    const PRINT_SHEET_CSS = '@page{size:letter portrait;margin:0}' +
+      'html,body{margin:0;padding:0;background:white}' +
+      '.print-toolbar{font:14px Arial,sans-serif;padding:12px;background:#eef5f1;position:sticky;top:0;z-index:1}' +
+      '.print-toolbar button{margin-right:8px;padding:8px 14px;cursor:pointer}' +
+      '.print-sheet{width:8.5in;height:11in;overflow:hidden;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}' +
+      '.print-sheet:last-child{break-after:auto;page-break-after:auto}' +
+      '.print-sheet img{display:block;width:8.5in;height:11in}' +
+      '@media screen{.print-sheet{margin:12px auto;box-shadow:0 1px 8px #0003}body{background:#ddd}}' +
+      '@media print{.print-toolbar{display:none!important}.print-sheet{margin:0;box-shadow:none}}';
+    let printPreparing = false;
+    const printTemplates = new Map();
+    function loadPrintImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(Error('No se pudo cargar una imagen para imprimir.'));
+        img.src = src;
+      }).then(async img => {
+        if (img.decode) await img.decode();
+        return img;
+      });
+    }
+    function printTemplate(type) {
+      if (!printTemplates.has(type.key)) {
+        const task = loadPrintImage(CHECK_TEMPLATES[type.key]).catch(error => {
+          printTemplates.delete(type.key); throw error;
+        });
+        printTemplates.set(type.key, task);
+      }
+      return printTemplates.get(type.key);
+    }
+    function drawPrintLabel(ctx, value, x, y, width, height) {
+      const text = String(value ?? '').trim();
+      if (!text) return;
+      let lines = [], size = 20, lineHeight = 0;
+      for (; size >= 8; size--) {
+        ctx.font = '700 ' + size + 'px Arial, Helvetica, sans-serif';
+        lines = [];
+        let line = '';
+        for (const word of text.split(/\s+/)) {
+          const next = line ? line + ' ' + word : word;
+          if (ctx.measureText(next).width <= width) { line = next; continue; }
+          if (line) { lines.push(line); line = ''; }
+          for (const char of word) {
+            if (line && ctx.measureText(line + char).width > width) { lines.push(line); line = ''; }
+            line += char;
+          }
+        }
+        if (line) lines.push(line);
+        lineHeight = size * 1.08;
+        if (lines.length * lineHeight <= height && lines.every(s => ctx.measureText(s).width <= width)) break;
+      }
+      if (size < 8) throw Error('Un texto es demasiado largo para el espacio del formato.');
+      ctx.fillStyle = '#172820'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const top = y + (height - lines.length * lineHeight) / 2;
+      lines.forEach((line, i) => ctx.fillText(line, x, top + (i + 0.5) * lineHeight));
+    }
+    async function drawPrintCard(ctx, template, row, type, year, x, y, scale) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(template, 0, 0, 1280, 720);
+      if (type.key === 'firefighter') {
+        ctx.fillStyle = '#00b052'; ctx.fillRect(0, 720 * .1375, 640, 720 * .042);
+        ctx.font = '700 16px Arial, Helvetica, sans-serif';
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('TARJETA DE INSPECCION - TRAJE DE BOMBERO', 320, 720 * (.1375 + .021), 630);
+      }
+      const tx = 1280 * .1515, tw = 1280 * .187, th = 720 * .052;
+      drawPrintLabel(ctx, row.department, tx, 720 * .204, tw, th);
+      drawPrintLabel(ctx, year, tx, 720 * .27, tw, th);
+      drawPrintLabel(ctx, row.numero, tx, 720 * .3415, tw, th);
+      const qrHost = document.createElement('div');
+      new QRCode(qrHost, { text: qrPayload(type, row.serie), width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M });
+      const qr = qrHost.querySelector('canvas') || qrHost.querySelector('img');
+      if (!qr) throw Error('No se pudo generar el QR.');
+      if (qr.tagName === 'IMG' && qr.decode) await qr.decode();
+      const qx = 1280 * .3735, qy = 720 * .204, qs = 1280 * .103, pad = qs * .12;
+      ctx.fillStyle = '#fff'; ctx.fillRect(qx, qy, qs, qs);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(qr, qx + pad, qy + pad, qs - 2 * pad, qs - 2 * pad);
+      ctx.restore();
+    }
+    async function renderPrintSheet(rows, type, year) {
+      const template = await printTemplate(type);
+      const canvas = document.createElement('canvas');
+      canvas.width = 2040; canvas.height = 2640; // Carta vertical, 240 píxeles por pulgada.
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw Error('El navegador no pudo preparar la hoja.');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const cardWidth = 1872, scale = cardWidth / 1280, cardHeight = 720 * scale;
+      const gap = (canvas.height - 2 * cardHeight) / 3, left = (canvas.width - cardWidth) / 2;
+      for (let i = 0; i < rows.length; i++) {
+        await drawPrintCard(ctx, template, rows[i], type, year, left, gap + i * (cardHeight + gap), scale);
+      }
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .98));
+      canvas.width = 1; canvas.height = 1;
+      if (!blob) throw Error('No se pudo convertir la hoja a imagen.');
+      return blob;
+    }
+    async function printChecksPortrait() {
+      if (printPreparing || !printBatch?.rows.length) return;
+      const popup = window.open('', '_blank');
+      if (!popup) {
+        $('generatorStatus').className = 'statusline error';
+        $('generatorStatus').textContent = 'Permite abrir la ventana de impresión y vuelve a intentarlo.';
+        return;
+      }
+      printPreparing = true;
+      $('printChecks').disabled = true;
+      const urls = [];
+      try {
+        const doc = popup.document;
+        doc.open(); doc.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Checks para imprimir</title></head><body></body></html>'); doc.close();
+        const style = doc.createElement('style'); style.textContent = PRINT_SHEET_CSS; doc.head.appendChild(style);
+        const toolbar = doc.createElement('div'); toolbar.className = 'print-toolbar';
+        const print = doc.createElement('button'); print.textContent = 'Imprimir / Guardar PDF'; print.disabled = true;
+        const close = doc.createElement('button'); close.textContent = 'Cerrar';
+        const status = doc.createElement('span'); status.textContent = 'Preparando hojas…';
+        print.addEventListener('click', () => popup.print());
+        close.addEventListener('click', () => popup.close());
+        toolbar.append(print, close, status); doc.body.appendChild(toolbar);
+        const pages = doc.createElement('main'); doc.body.appendChild(pages);
+        popup.addEventListener('unload', () => urls.forEach(url => URL.revokeObjectURL(url)), { once: true });
+        const batch = printBatch, count = Math.ceil(batch.rows.length / 2);
+        for (let i = 0; i < count; i++) {
+          if (popup.closed) throw Error('Se cerró la ventana de impresión.');
+          status.textContent = 'Preparando hoja ' + (i + 1) + ' de ' + count + '…';
+          const blob = await renderPrintSheet(batch.rows.slice(i * 2, i * 2 + 2), batch.type, batch.year);
+          const url = URL.createObjectURL(blob); urls.push(url);
+          const sheet = doc.createElement('section'); sheet.className = 'print-sheet';
+          const img = doc.createElement('img'); img.alt = 'Hoja ' + (i + 1); img.src = url;
+          sheet.appendChild(img); pages.appendChild(sheet);
+          if (img.decode) await img.decode();
+          else if (!img.complete) await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; });
+        }
+        status.textContent = count + ' hoja(s) listas. Carta vertical, dos checks por hoja.';
+        print.disabled = false;
+        await new Promise(resolve => setTimeout(resolve, 150));
+        if (!popup.closed) { popup.focus(); popup.print(); }
+      } catch (error) {
+        urls.forEach(url => URL.revokeObjectURL(url));
+        $('generatorStatus').className = 'statusline error';
+        $('generatorStatus').textContent = 'No se pudo preparar la impresión: ' + (error.message || error);
+        if (!popup.closed) {
+          popup.document.body.replaceChildren(popup.document.createTextNode('No se pudo preparar la impresión. Cierra esta ventana y vuelve a intentarlo.'));
+        }
+      } finally {
+        printPreparing = false;
+        $('printChecks').disabled = false;
+      }
+    }
+    $('printChecks').addEventListener('click', printChecksPortrait);
+
+    ['genType','inventoryFile'].forEach(id => $(id).addEventListener('change', () => {
+      printBatch = null; $('printChecks').classList.add('hidden');
+    }));
     let reloadConfirmed=false;
     window.addEventListener('keydown',e=>{
       const refreshKey=e.key==='F5'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r');
