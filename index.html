@@ -112,7 +112,7 @@
 <body>
   <div id="storageConsent" class="card" role="region" aria-label="Permiso de almacenamiento" style="margin:12px;border:2px solid #009e57">
   <h3>¿Permitir almacenamiento en este navegador?</h3>
-  <p>Para trabajar sin internet, la aplicación guardará una copia del inventario, recursos de la página y checks pendientes en este navegador. Cada usuario mantiene su propia copia. Pulsa Enviar para registrar los checks en Google Sheets.</p>
+  <p>Para trabajar sin internet, la aplicación guardará una copia del inventario, recursos de la página, checks pendientes y el último check mensual de cada equipo en este navegador. Cada usuario mantiene su propia copia. Pulsa Enviar para registrar los checks en Google Sheets.</p>
   <div class="row"><button id="acceptStorage" class="btn primary">Aceptar y preparar</button><button id="declineStorage" class="btn">Continuar sin guardar</button></div>
 </div><div class="shell">
     <aside class="sidebar">
@@ -153,7 +153,7 @@
       </section>
 
       <section class="view hidden" id="recordsView">
-        <div class="card"><div class="row spread"><div><h3>Registros de checks</h3><div id="recordSummary" class="muted">Consulta de checks confirmados en Google Sheets.</div></div><div class="row"><select id="recordTypeFilter" aria-label="Filtrar por equipo"><option value="all">Todos los equipos</option></select><button id="refreshRecords" class="btn small">Actualizar</button></div></div></div>
+        <div class="card"><div class="row spread"><div><h3>Registros de checks</h3><div id="recordSummary" class="muted">Consulta de checks del mes vigente.</div><div id="recordSyncStatus" class="muted" role="status">Actualización cada 10 segundos en esta pestaña.</div></div><div class="row"><select id="recordTypeFilter" aria-label="Filtrar por equipo"><option value="all">Todos los equipos</option></select><button id="refreshRecords" class="btn small">Actualizar</button></div></div></div>
         <div class="records" id="recordsList" style="margin-top:12px"></div>
       </section>
 
@@ -333,6 +333,7 @@
     async function enableStorage(){
       try{localStorage.setItem(CONSENT_KEY,'yes');storageAllowed=true;}catch(e){offlineStatus('El navegador no permite guardar la preferencia.');return;}
       $('storageConsent').classList.add('hidden');$('storagePreference').textContent='Almacenamiento autorizado.';
+      if(recordsLoaded&&recordsMonth===thisMonth())recordsStorage({month:recordsMonth,checks:recordsChecks,updatedAt:recordsUpdatedAt}).catch(()=>{});
       state.pendingChecks=loadLocalArray('tsPendingChecks');await restoreSnapshot();renderAll();
       await prepareOffline();if(navigator.onLine)await refreshSemaphores();
     }
@@ -354,6 +355,7 @@
     window.addEventListener('offline',()=>{invalidateSheetStatus();connectionStatus(false,'Sin internet · estados sin consultar');renderAll();});
     
     function checkMonthChange(){
+      if(recordsMonth&&recordsMonth!==thisMonth()){ensureRecordsMonth();if(state.activeView==='records')renderRecords();}
       if(state.sheetStatusFresh&&state.sheetCheckMonth!==thisMonth()){
         invalidateSheetStatus();connectionStatus(false,'Nuevo mes · consultando Google Sheets');renderAll();
       }
@@ -450,51 +452,145 @@
     }
     document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMarkerDetail();});
 
-    let recordsLoaded = false;
-    let recordsChecks=[];
-    let recordsRequest = 0;
+    let recordsLoaded=false, recordsChecks=[], recordsMonth='', recordsFlight=null;
+    let recordsUpdatedAt='';
+    function recordsStatus(message){$('recordSyncStatus').textContent=message;}
+    function recordsTime(iso){
+      const d=new Date(iso);
+      return Number.isNaN(d.getTime())?'':d.toLocaleTimeString('es-MX',{timeZone:'America/Mexico_City'});
+    }
+    // La copia persistente solo existe si el usuario autorizó el almacenamiento.
+    async function recordsStorage(value){
+      if(!storageAllowed)return null;
+      const db=await openOfflineDB();
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction('snapshots','readwrite'), store=tx.objectStore('snapshots');
+        let result=null;
+        if(value!==undefined){
+          if(value.month===thisMonth())store.put(value,'monthlyRecords');
+        }else{
+          const request=store.get('monthlyRecords');
+          request.onsuccess=()=>{
+            const saved=request.result;
+            if(saved&&saved.month!==thisMonth())store.delete('monthlyRecords');
+            else result=saved||null;
+          };
+        }
+        tx.oncomplete=()=>{db.close();resolve(result);};
+        tx.onerror=tx.onabort=()=>{db.close();reject(tx.error);};
+      });
+    }
+    function ensureRecordsMonth(){
+      const month=thisMonth();
+      if(recordsMonth!==month){
+        recordsMonth=month;recordsChecks=[];recordsLoaded=false;recordsUpdatedAt='';
+        if(state.activeView==='records'){
+          $('recordsList').replaceChildren();
+          $('recordSummary').textContent='Sin registros del mes cargados.';
+        }
+        recordsStorage().catch(()=>{}); // Elimina una copia de un mes anterior.
+      }
+      return month;
+    }
     function renderRecords(){
+      ensureRecordsMonth();
       const filter=$('recordTypeFilter').value||'all';
       if(!recordsLoaded){
-        $('recordSummary').textContent='Consulta los registros de Google Sheets.';
-        $('recordsList').replaceChildren();
-        return;
+        $('recordSummary').textContent='Sin registros del mes cargados.';
+        $('recordsList').replaceChildren();return;
       }
-      const records=recordsChecks.filter(c=>filter==='all'||c.type===filter)
-        .sort((a,b)=>String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||'')));
-      $('recordSummary').textContent=records.length+' check(s) registrados en Google Sheets.';
+      const open=new Set(Array.from($('recordsList').querySelectorAll('details[open][data-record-key]'),d=>d.dataset.recordKey));
+      const records=recordsChecks.filter(c=>filter==='all'||c.type===filter);
+      $('recordSummary').textContent=records.length+' equipo(s) con último check de '+recordsMonth+'.';
       $('recordsList').innerHTML=records.length?records.map(c=>{
         const answers=Array.isArray(c.answers)?c.answers:[];
         const issues=answers.filter(a=>['NOK','NOOK'].includes(normalizedAnswer(a.response)));
         const result=issues.length?'NO OK':answers.some(a=>normalizedAnswer(a.response)==='OK')?'OK':'Sin resultado';
+        const key=encodeURIComponent(assetKey(c.type,c.serie));
         return '<article class="record" style="border-left-color:'+(result==='OK'?'#16a34a':'#d92d20')+'"><h4>'+
           escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+
           escapeHtml(c.numero||'—')+' · '+escapeHtml(c.department||'Sin departamento')+' · '+
           escapeHtml(c.location||'Sin ubicación')+' · '+escapeHtml(c.date||'')+' · SAP '+escapeHtml(c.sap||'—')+
-          ' · '+result+'</div><details><summary>Ver respuestas ('+answers.length+')</summary>'+
+          ' · '+result+'</div><details data-record-key="'+key+'"'+(open.has(key)?' open':'')+'><summary>Ver respuestas ('+answers.length+')</summary>'+
           answers.map(a=>'<div class="'+(['NOK','NOOK'].includes(normalizedAnswer(a.response))?'finding':'question')+'"><strong>'+
             escapeHtml(a.question)+'</strong><p>'+escapeHtml(a.response==='NOOK'?'NO OK':a.response||'—')+
             (a.observation?' · '+escapeHtml(a.observation):'')+'</p></div>').join('')+'</details></article>';
-      }).join(''):'<div class="card muted">No hay registros para este filtro.</div>';
+      }).join(''):'<div class="card muted">No hay registros para este filtro en el mes vigente.</div>';
+    }
+    function prepareRecordList(checks,month){
+      return Array.from(indexChecks(checks,month).values()).sort((a,b)=>
+        String(b.timestamp||b.date||'').localeCompare(String(a.timestamp||a.date||''))||
+        assetKey(a.type,a.serie).localeCompare(assetKey(b.type,b.serie)));
+    }
+    async function openRecordsView(){
+      const month=ensureRecordsMonth();renderRecords();
+      if(!recordsLoaded&&storageAllowed){
+        try{
+          const saved=await recordsStorage();
+          if(saved&&saved.month===thisMonth()&&month===recordsMonth&&!recordsLoaded&&Array.isArray(saved.checks)){
+            recordsChecks=prepareRecordList(saved.checks,month);recordsLoaded=true;recordsUpdatedAt=saved.updatedAt||'';
+            if(state.activeView==='records'){
+              renderRecords();recordsStatus('Copia local · última consulta '+(recordsTime(recordsUpdatedAt)||'sin hora')+'.');
+            }
+          }
+        }catch(e){}
+      }
+      if(state.activeView==='records')refreshRecordsFromSheets();
     }
     async function refreshRecordsFromSheets(){
-      const request=++recordsRequest;
-      recordsLoaded=false;
-      $('recordsList').replaceChildren();
-      $('recordSummary').textContent='Consultando Google Sheets…';
+      if(state.activeView!=='records')return;
+      const month=ensureRecordsMonth();
+      if(recordsFlight)return recordsFlight;
+      if(!navigator.onLine){
+        recordsStatus(recordsLoaded?'Sin internet · mostrando copia local.':'Sin internet · sin copia del mes.');
+        renderRecords();return;
+      }
       $('refreshRecords').disabled=true;
-      try{
-        if(!navigator.onLine)throw Error('Sin internet');
-        const data=await runServer('getAppData');
-        if(!Array.isArray(data.checks))throw Error('Respuesta incompleta');
-        if(request!==recordsRequest)return;
-        recordsChecks=data.checks;recordsLoaded=true;
-        renderRecords();
-      }catch(error){
-        if(request!==recordsRequest)return;
-        $('recordSummary').textContent='No se pudieron consultar los registros de Google Sheets. '+error.message;
-      }finally{if(request===recordsRequest)$('refreshRecords').disabled=false;}
+      recordsStatus('Consultando Google Sheets…');
+      const task=(async()=>{
+        try{
+          const data=await runServer('getMonthlyLatestRecords');
+          if(month!==thisMonth())return;
+          if(data.month!==month)throw Error('Actualiza la implementación de Apps Script.');
+          if(!Array.isArray(data.checks))throw Error('Respuesta incompleta');
+          const next=prepareRecordList(data.checks,month);
+          const changed=!recordsLoaded||JSON.stringify(next)!==JSON.stringify(recordsChecks);
+          recordsChecks=next;recordsLoaded=true;recordsUpdatedAt=new Date().toISOString();
+          if(changed){
+            if(state.activeView==='records')renderRecords();
+            recordsStorage({month,checks:next,updatedAt:recordsUpdatedAt}).catch(()=>{});
+          }
+          if(state.activeView==='records')recordsStatus('Google Sheets · actualizado a las '+recordsTime(recordsUpdatedAt)+'.');
+        }catch(error){
+          if(state.activeView==='records'){
+            if(!recordsLoaded)renderRecords();
+            recordsStatus((recordsLoaded?'Sin actualizar · se muestra la última copia. ':'No se pudo consultar Google Sheets. ')+error.message);
+          }
+        }
+      })();
+      recordsFlight=task;
+      try{await task;}finally{
+        if(recordsFlight===task)recordsFlight=null;
+        $('refreshRecords').disabled=false;
+        if(month!==thisMonth()&&state.activeView==='records'){
+          ensureRecordsMonth();renderRecords();refreshRecordsFromSheets();
+        }
+      }
     }
+    // Una sola consulta en curso. Se pausa al salir de la pestaña o al ocultar la página.
+    setInterval(()=>{
+      if(state.activeView==='records'&&!document.hidden)refreshRecordsFromSheets();
+    },10000);
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden&&state.activeView==='records')refreshRecordsFromSheets();
+    });
+    window.addEventListener('online',()=>{
+      if(state.activeView==='records')refreshRecordsFromSheets();
+    });
+    window.addEventListener('offline',()=>{
+      if(state.activeView==='records')refreshRecordsFromSheets();
+    });
+
     function renderPendingChecks(){const queue=state.pendingChecks||[];$('pendingCount').textContent=queue.length;$('sendPendingChecks').disabled=!queue.length||state.sendingQueue;$('pendingChecksList').innerHTML=queue.length?queue.map(c=>'<article class="record queued-check"><h4>'+escapeHtml(byKey[c.type]?.label||c.type)+' · '+escapeHtml(c.serie)+'</h4><div class="record-meta">NUMERO '+escapeHtml(c.numero||'—')+' · QR '+escapeHtml(c.qr||c.serie)+' · Departamento '+escapeHtml(c.department||'—')+' · '+escapeHtml(c.date||'')+' · '+(c.result==='NOK'?'NO OK':c.result==='NA'?'NA':'OK')+' · '+(c.answers||[]).length+' respuestas · Pendiente de envío</div></article>').join(''):'<div class="muted">Aún no hay checks guardados para enviar.</div>';}
     async function uploadPendingQueue(){
       if(state.sendingQueue||!state.pendingChecks.length)return;
@@ -526,7 +622,7 @@
       }
     }
     $('sendPendingChecks').addEventListener('click',uploadPendingQueue);
-    function setView(name){state.activeView=name;if(name==='home')renderHome();if(name==='map')renderMap();if(name==='records')refreshRecordsFromSheets();document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==name+'View'));document.querySelectorAll('.nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));const title={home:'Panel general',register:'Registrar check',inventory:'Registrar inventario',records:'Gestión de registros',map:'Layout de mapa de riesgo',generator:'Generar checks'}[name];$('viewTitle').textContent=title;}
+    function setView(name){state.activeView=name;if(name==='home')renderHome();if(name==='map')renderMap();if(name==='records')openRecordsView();document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==name+'View'));document.querySelectorAll('.nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===name));const title={home:'Panel general',register:'Registrar check',inventory:'Registrar inventario',records:'Gestión de registros',map:'Layout de mapa de riesgo',generator:'Generar checks'}[name];$('viewTitle').textContent=title;}
     document.querySelectorAll('.nav [data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));document.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.goto)));$('recordTypeFilter').addEventListener('change',renderRecords);$('refreshRecords').addEventListener('click',refreshRecordsFromSheets);
     function qrPayload(type,series){const s=String(series||'').trim();return s.toUpperCase().startsWith(type.prefix)?s:type.prefix+'='+s;}
     function parseQR(raw){
@@ -773,11 +869,6 @@
     window.addEventListener('beforeunload',e=>{
       if(state.pendingChecks.length&&!reloadConfirmed){e.preventDefault();e.returnValue='';}
     });
-    window.addEventListener('offline',()=>{
-      recordsRequest++;recordsLoaded=false;
-      $('refreshRecords').disabled=false;
-      if(state.activeView==='records')renderRecords();
-    });
     if(!navigator.onLine)connectionStatus(false,'Sin internet · captura local');
     const mapImage = $('layoutMap');
     function mapImageStatus(ok) {
@@ -792,6 +883,7 @@
       if (storageAllowed) prepareOffline();
       if (!mapImage.naturalWidth) mapImage.src = MAP_URL;
     });
+    if(storageAllowed)recordsStorage().catch(()=>{}); // Descarta una copia de otro mes al iniciar.
     loadData();
     if (storageAllowed) prepareOffline();
 
