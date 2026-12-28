@@ -1,11 +1,11 @@
-const CACHE='territorio-seguro-v2';
+const CACHE='territorio-seguro-v5';
 const ROOT=new URL('./',self.location.href).href;
 const ASSETS=[
   new URL('index.html',ROOT).href,
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
   'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js',
   'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
-  'https://proyectlya.github.io/TERRITORIO-SEGURO/plano-2d-limpio-mejorado.png?v=20261017b'
+  new URL('MAPA%20CCT.jpeg',ROOT).href
 ];
 async function cacheAssets(){
   const cache=await caches.open(CACHE);
