@@ -1,4 +1,4 @@
-const CACHE='territorio-seguro-v5';
+const CACHE='territorio-seguro-v6';
 const ROOT=new URL('./',self.location.href).href;
 const ASSETS=[
   new URL('index.html',ROOT).href,
