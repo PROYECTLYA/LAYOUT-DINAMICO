@@ -240,7 +240,7 @@
     setInterval(()=>{checkMonthChange();refreshSemaphores();},60000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkMonthChange();refreshSemaphores();}});
     if(storageAllowed){$('storageConsent').classList.add('hidden');$('storagePreference').textContent='Almacenamiento autorizado.';prepareOffline();}
-    async function saveInventory(typeKey,rows){const type=byKey[typeKey];const payload=rows.map(r=>({numero:r.numero,serie:r.serie,department:r.department,qr:qrPayload(type,r.serie),type:typeKey}));await runServer('importInventory',typeKey,payload);await fetchSheetData();renderAll();}
+    async function saveInventory(typeKey,rows){const type=byKey[typeKey];const payload=rows.map(r=>({numero:r.numero,serie:r.serie,department:r.department,qr:qrPayload(type,r.serie),type:typeKey}));await runServer('registerInventory',typeKey,payload);await fetchSheetData();renderAll();}
     async function saveLocationData(location){await runServer('saveLocation',location);try{await fetchSheetData();renderAll();}catch(e){connectionStatus(false,'Datos guardados · actualización pendiente');}}
     function queueCheckLocally(check){state.pendingChecks.unshift(check);try{persistPendingChecks();}catch(error){state.pendingChecks=state.pendingChecks.filter(item=>item.id!==check.id);throw new Error('No se pudo guardar el check en el almacenamiento local del navegador. Libera espacio y vuelve a intentarlo.');}renderAll();}
     // Solo respuestas recibidas de Google Sheets determinan el estado.
